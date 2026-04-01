@@ -1,5 +1,5 @@
 import {type ActionFunctionArgs, data} from "react-router";
-import {GoogleGenAI} from '@google/genai';
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import {parseMarkdownToJson} from "~/lib/utils";
 import {appwriteConfig, database} from "~/appwrite/client";
 import {ID} from "appwrite";
@@ -16,9 +16,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     } = await request.json();
 
 
-    const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-    const genAI = new GoogleGenAI({apiKey: GEMINI_API_KEY});
+    const GEMINI_API_KEY = process.env.GEMINI_API_KEY!;
     const unsplashApiKey = process.env.UNSPLASH_ACCESS_KEY!;
+    const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
 
     try {
         const prompt = `Generate a ${numberOfDays}-day travel itinerary for ${country} based on the following user information:
@@ -35,19 +35,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         "budget": "${budget}",
         "travelStyle": "${travelStyle}",
         "country": "${country}",
-        "interests": ${interests},
+        "interests": "${interests}",
         "groupType": "${groupType}",
         "bestTimeToVisit": [
-          '🌸 Season (from month to month): reason to visit',
-          '☀️ Season (from month to month): reason to visit',
-          '🍁 Season (from month to month): reason to visit',
-          '❄️ Season (from month to month): reason to visit'
+          "🌸 Season (from month to month): reason to visit",
+          "☀️ Season (from month to month): reason to visit",
+          "🍁 Season (from month to month): reason to visit",
+          "❄️ Season (from month to month): reason to visit"
         ],
         "weatherInfo": [
-          '☀️ Season: temperature range in Celsius (temperature range in Fahrenheit)',
-          '🌦️ Season: temperature range in Celsius (temperature range in Fahrenheit)',
-          '🌧️ Season: temperature range in Celsius (temperature range in Fahrenheit)',
-          '❄️ Season: temperature range in Celsius (temperature range in Fahrenheit)'
+          "☀️ Season: temperature range in Celsius (temperature range in Fahrenheit)",
+          "🌦️ Season: temperature range in Celsius (temperature range in Fahrenheit)",
+          "🌧️ Season: temperature range in Celsius (temperature range in Fahrenheit)",
+          "❄️ Season: temperature range in Celsius (temperature range in Fahrenheit)"
         ],
         "location": {
           "city": "name of the city or region",
@@ -68,12 +68,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         ]
     }`;
 
-        const textResult = await genAI.models.generateContent({
-            model:'gemini-2.5-flash',
-            contents:[prompt]
-        })
+        const model = genAI.getGenerativeModel({
+            model: 'gemini-2.5-flash',
+            // OPTIONAL: This forces Gemini to return ONLY JSON, making parseMarkdownToJson safer
+            generationConfig: { responseMimeType: "application/json" }
+        });
 
-        const trip = parseMarkdownToJson(JSON.stringify(textResult.text));
+        // 2. Execute
+        const textResult = await model.generateContent(prompt);
+
+        // 3. Extract text
+        const rawText = textResult.response.text();
+        if (!rawText) throw new Error('Gemini returned no text');
+
+        const trip = JSON.parse(rawText); // direct parse, no markdown stripping needed
 
         const imageResponse = await fetch(
             `https://api.unsplash.com/search/photos?query=${country} ${interests} ${travelStyle}&client_id=${unsplashApiKey}`
@@ -97,5 +105,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return data({ id: result.$id })
     } catch (e) {
         console.error('Error generating travel plan: ', e);
+        return data(
+            { error: "Plan generation failed. Please try again." },
+            { status: 500 }
+        );
     }
 }
